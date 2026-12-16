@@ -290,6 +290,10 @@ HTTPS uses [rustls](https://github.com/rustls/rustls) with the `ring` crypto bac
 
 On Windows, the usual `x86_64-pc-windows-msvc` toolchain works out of the box once Visual Studio Build Tools are installed. With the `x86_64-pc-windows-gnu` toolchain instead, you also need a MinGW-w64 toolchain on `PATH`, because the build calls `dlltool` and `as`.
 
+## Privacy
+
+live-serve collects no data and sends nothing anywhere on its own: no telemetry, no update check. Files go only to the browsers and devices that connect to it. See [PRIVACY.md](PRIVACY.md).
+
 ## License
 
 MIT

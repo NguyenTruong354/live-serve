@@ -61,6 +61,10 @@ The server listens on `127.0.0.1` only, refuses requests for unknown host names 
 
 Windows (x64 and Arm), macOS (Apple Silicon and Intel) and Linux (x64 and Arm). The Linux server is a static binary, so it also runs on older distributions such as Ubuntu 20.04, Debian 11 or RHEL 8. Remote windows (WSL, SSH, containers) work too: the extension runs where the files are, and VS Code forwards the port.
 
+## Privacy
+
+The extension and its server collect no data and send nothing anywhere on their own: no telemetry. See the [privacy policy](https://github.com/NguyenTruong354/live-serve/blob/main/PRIVACY.md).
+
 ## License
 
 MIT
