@@ -71,6 +71,38 @@ async fn serves_html_with_reload_script_and_no_cache() {
 }
 
 #[tokio::test]
+async fn html_fetched_by_a_script_comes_without_the_reload_script() {
+    let port = start(site("fetched")).await;
+    let plain = "<html><body><h1>hi</h1></body></html>";
+    let (head, body) = request(port, "/", "Sec-Fetch-Dest: empty\r\nSec-Fetch-Mode: cors\r\n").await;
+    assert!(head.contains("content-type: text/html; charset=utf-8"));
+    assert_eq!(body, plain);
+    for page in [
+        "Sec-Fetch-Dest: document\r\nSec-Fetch-Mode: navigate\r\n",
+        "Sec-Fetch-Dest: iframe\r\nSec-Fetch-Mode: navigate\r\n",
+        // A service worker's fetch(event.request) for a page.
+        "Sec-Fetch-Dest: empty\r\nSec-Fetch-Mode: navigate\r\n",
+    ] {
+        let (_, body) = request(port, "/", page).await;
+        assert!(body.contains("/__live/ws"), "{page}");
+    }
+}
+
+#[tokio::test]
+async fn serves_a_page_without_its_extension_before_the_spa_fallback() {
+    let root = site("clean-urls");
+    std::fs::write(root.join("about.html"), "<h1>about</h1>").unwrap();
+    let mut cfg = Config::new(root);
+    cfg.spa = true;
+    let port = start_with(cfg).await;
+    let (head, body) = get(port, "/about").await;
+    assert!(head.starts_with("http/1.1 200") && head.contains("content-type: text/html"), "{head}");
+    assert!(body.contains("<h1>about</h1>") && body.contains("/__live/ws"));
+    let (_, body) = get(port, "/settings").await;
+    assert!(body.contains("<h1>hi</h1>"));
+}
+
+#[tokio::test]
 async fn serves_other_files_untouched_and_refuses_escapes() {
     let port = start(site("files")).await;
     let (head, body) = get(port, "/app.js?v=2").await;

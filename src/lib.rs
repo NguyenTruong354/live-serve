@@ -125,7 +125,10 @@ pub enum Target {
 /// URL path → what it names under `real_root`, which must be canonical (see `Path::canonicalize`).
 /// None when it leaves the root (`..`, `\`, drive letters, symlinks pointing outside), is hidden
 /// (a name starting with "." other than `.well-known`, unless `dotfiles`), or does not exist.
-/// Costs one canonicalize and one stat; a directory adds one more of each for its `index.html`.
+/// A path without a trailing slash that names no file, nor a folder with an `index.html`, also finds the
+/// page of that name (`/about` → `about.html`), as static hosts do.
+/// Costs one canonicalize and one stat; a directory adds one more of each for its `index.html`, and a
+/// path that names neither one more canonicalize and stat for the page.
 pub fn locate(real_root: &Path, url_path: &str, dotfiles: bool) -> Option<Target> {
     let path_only = url_path.split(['?', '#']).next().unwrap_or("");
     let decoded = percent_encoding::percent_decode_str(path_only).decode_utf8().ok()?;
@@ -142,7 +145,18 @@ pub fn locate(real_root: &Path, url_path: &str, dotfiles: bool) -> Option<Target
             s => target.push(s),
         }
     }
-    let real = visible(real_root, &target, dotfiles)?;
+    let page = || {
+        if decoded.ends_with('/') {
+            return None; // the page's relative links would start from a folder that is not there
+        }
+        let mut name = target.file_name()?.to_os_string();
+        name.push(".html");
+        let page = visible(real_root, &target.with_file_name(name), dotfiles)?;
+        page.is_file().then_some(Target::File(page))
+    };
+    let Some(real) = visible(real_root, &target, dotfiles) else {
+        return page();
+    };
     let meta = std::fs::metadata(&real).ok()?;
     if meta.is_file() {
         return Some(Target::File(real));
@@ -152,7 +166,7 @@ pub fn locate(real_root: &Path, url_path: &str, dotfiles: bool) -> Option<Target
     }
     match visible(real_root, &real.join("index.html"), dotfiles) {
         Some(index) if index.is_file() => Some(Target::File(index)),
-        _ => Some(Target::Dir(real)),
+        _ => page().or(Some(Target::Dir(real))),
     }
 }
 
@@ -529,6 +543,7 @@ async fn file_handler(State(state): State<AppState>, request: Request) -> Respon
         return state.forwarder.forward(rule, request, state.https).await;
     }
     let url_path = request.uri().path().to_string();
+    let by_script = fetched_by_script(request.headers());
 
     let path = match locate_blocking(&state, &url_path).await {
         Some(Target::File(path)) => path,
@@ -553,7 +568,7 @@ async fn file_handler(State(state): State<AppState>, request: Request) -> Respon
 
     if is_html(&path) {
         return match tokio::fs::read(&path).await {
-            Ok(bytes) => html_response(&state, bytes, RELOAD_SCRIPT),
+            Ok(bytes) => html_response(&state, bytes, if by_script { "" } else { RELOAD_SCRIPT }),
             Err(_) => not_found(),
         };
     }
@@ -630,6 +645,15 @@ fn read_entries(dir: &Path, dotfiles: bool) -> Vec<Entry> {
             }
         })
         .collect()
+}
+
+/// Whether a page's script asked for this (`fetch`, `XMLHttpRequest`), not the browser for a page or a
+/// frame. Such HTML is a fragment or data, which the reload script would only spoil; the page that asked
+/// has its own. A service worker passing a navigation on says `empty` too, but keeps the mode `navigate`.
+/// Browsers leave these headers out over plain HTTP to another device: then this is false.
+fn fetched_by_script(headers: &HeaderMap) -> bool {
+    let is = |name: &str, value: &str| headers.get(name).is_some_and(|v| v == value);
+    is("sec-fetch-dest", "empty") && !is("sec-fetch-mode", "navigate")
 }
 
 fn html_response(state: &AppState, html: Vec<u8>, script: &str) -> Response {
@@ -961,6 +985,28 @@ mod tests {
         assert_eq!(locate(&root, "/a%20b.js", false), file(root.join("a b.js")));
         assert_eq!(locate(&root, "/index.html?v=3", false), file(root.join("index.html")));
         assert_eq!(locate(&root, "/docs/", false), Some(Target::Dir(root.join("docs"))));
+    }
+
+    #[test]
+    fn finds_a_page_without_its_extension() {
+        let root = temp_root().join("pages");
+        for sub in ["blog", "shop"] {
+            std::fs::create_dir_all(root.join(sub)).unwrap();
+        }
+        for name in ["about.html", "v1.2.html", "blog.html", "shop.html", "shop/index.html", ".draft.html"] {
+            std::fs::write(root.join(name), "x").unwrap();
+        }
+        std::fs::write(root.parent().unwrap().join("pages.html"), "x").unwrap();
+        assert_eq!(locate(&root, "/about", false), file(root.join("about.html")));
+        assert_eq!(locate(&root, "/about?x=1", false), file(root.join("about.html")));
+        assert_eq!(locate(&root, "/v1.2", false), file(root.join("v1.2.html")));
+        assert_eq!(locate(&root, "/about/", false), None, "relative links would break");
+        assert_eq!(locate(&root, "/blog", false), file(root.join("blog.html")), "the page before a listing");
+        assert_eq!(locate(&root, "/blog/", false), Some(Target::Dir(root.join("blog"))));
+        assert_eq!(locate(&root, "/shop", false), file(root.join("shop").join("index.html")));
+        assert_eq!(locate(&root, "/.draft", false), None);
+        assert_eq!(locate(&root, "", false), Some(Target::Dir(root.clone())), "never pages.html beside the root");
+        assert_eq!(locate(&root, "/.", false), Some(Target::Dir(root.clone())));
     }
 
     #[test]

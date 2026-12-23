@@ -76,6 +76,7 @@ Troubleshooting:
 - **Never stale.** Every response carries `Cache-Control: no-store`, so you always get the latest build.
 - **Directory listings** for folders without an `index.html`: a clickable path, icons by file type, size and last-modified columns (in your local time), and a filter box (press `/`). They follow your system's light or dark theme, work on phones, and stay light: a folder of 1,200 entries renders in about 2 ms.
 - **Media friendly.** Files stream from disk, with HTTP Range support so audio and video can seek.
+- **URLs without `.html`.** `/about` serves `about.html`, as static hosts do.
 - **Single-page apps.** With `--spa`, unknown routes serve `/index.html`; missing assets still return 404.
 - **Proxy to your API.** `--proxy /api=http://localhost:3000` sends requests under `/api` to a backend, so the page calls it on its own origin, without CORS.
 - **HTTPS when you need it.** `--https` makes a self-signed certificate (with your network address, for phones); `--cert` and `--key` take a trusted one from mkcert. Live reload follows over `wss://`. See [HTTPS](#https).
@@ -220,7 +221,7 @@ Either way, the reload script connects over `wss://` by itself, and a plain `htt
 
 ## VS Code
 
-**The extension:** install **live-serve-rs: Go Live without Node** (`nguyentruong354.live-serve-rs`) from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=nguyentruong354.live-serve-rs), from [Open VSX](https://open-vsx.org/extension/nguyentruong354/live-serve-rs) for VSCodium, Cursor and Windsurf, or as the `.vsix` for your platform from [Releases](https://github.com/NguyenTruong354/live-serve/releases). It brings its own server binary, so nothing else needs installing. Click **Go Live** in the status bar; saving reloads the page, and saving CSS swaps it in place. Its settings are in [its README](editors/vscode/README.md).
+**The extension:** install **live-serve-rs: Live Server with Live Reload, no Node** (`nguyentruong354.live-serve-rs`) from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=nguyentruong354.live-serve-rs), from [Open VSX](https://open-vsx.org/extension/nguyentruong354/live-serve-rs) for VSCodium, Cursor and Windsurf, or as the `.vsix` for your platform from [Releases](https://github.com/NguyenTruong354/live-serve/releases). It brings its own server binary, so nothing else needs installing. Click **Go Live** in the status bar to open the HTML page you are editing; saving reloads the page, and saving CSS swaps it in place. Its settings are in [its README](editors/vscode/README.md).
 
 ```
 code --install-extension nguyentruong354.live-serve-rs

@@ -10,6 +10,7 @@ const {
   serveArgs,
   folderProblem,
   pageUrl,
+  startUrl,
   binaryName,
   chooseFolder,
   singleFlight,
@@ -126,6 +127,16 @@ test('refuses files outside the root', () => {
 
 test('keeps names that only start with two dots', () => {
   assert.equal(posix('/site', '/site/..notes.html'), 'http://127.0.0.1:5500/..notes.html');
+});
+
+test('Go Live opens the page being edited, else the root', () => {
+  const at = (file, extra) => startUrl(base, '/site', file, extra, '/', path.posix.relative);
+  assert.equal(at('/site/docs/about.html'), 'http://127.0.0.1:5500/docs/about.html');
+  assert.equal(at('/site/a.HTM'), 'http://127.0.0.1:5500/a.HTM');
+  assert.equal(at('/site/index.html'), base);
+  for (const file of [null, '/site/style.css', '/other/a.html', '/site/.drafts/a.html', '/site/.a.html']) assert.equal(at(file), base);
+  assert.equal(at('/site/app.component.html', ['--spa']), base, 'a template of a single-page app');
+  assert.equal(startUrl(base, 'C:\\site', 'C:\\site\\sub\\a.html', [], '\\', path.win32.relative), 'http://127.0.0.1:5500/sub/a.html');
 });
 
 test('names the binary per platform', () => {

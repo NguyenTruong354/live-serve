@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `/about` serves `about.html`, as GitHub Pages and other static hosts do. A file or a folder's `index.html` of that name comes first; the page comes before a folder listing and before the `--spa` fallback.
+- HTML that a page's script asks for (`fetch`, `XMLHttpRequest`) comes without the reload script, so fragments and templates arrive as they are on disk. Browsers say who asks only on localhost and over HTTPS; from a phone over plain HTTP nothing changes.
+- VS Code extension: **Go Live** opens the page being edited; see [its changelog](editors/vscode/CHANGELOG.md).
+
 ## 0.4.3 (2026-10-20)
 
 - The VS Code extension's display name is now **live-serve-rs: Go Live without Node**: the VS Code Marketplace keeps the display name of a removed extension too, so the old one cannot be used there. Nothing else changes.

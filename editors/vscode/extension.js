@@ -13,6 +13,7 @@ const {
   serveArgs,
   folderProblem,
   pageUrl,
+  startUrl,
   binaryName,
   singleFlight,
   chooseFolder,
@@ -125,8 +126,8 @@ function binary() {
 
 /**
  * Starts the server (if it is not running) and resolves with it once it listens, or null on failure.
- * Then opens the browser at its root when `browser` (the openBrowser setting) is on. Calls made while
- * it starts share that start, so two clicks never start two servers.
+ * Then, when `browser` (the openBrowser setting) is on, opens the page of the HTML file in the active
+ * editor, or the root (see startUrl). Calls made while it starts share that start, so two clicks never start two servers.
  */
 function start(uri, browser) {
   return server ? server.ready : launchOnce(uri, browser);
@@ -134,6 +135,8 @@ function start(uri, browser) {
 
 /** Picks the folder and runs the server for it; see start(). */
 async function launch(uri, browser) {
+  // The file as it was on the click: the active editor may change while the server starts.
+  const active = vscode.window.activeTextEditor?.document.uri;
   const picked = await pickRoot(uri);
   if (!picked) return null;
   const { root, scope, base } = picked;
@@ -153,7 +156,8 @@ async function launch(uri, browser) {
   const child = spawn(exe, args, spawnOptions(base));
   child.stdin.on('error', () => {});
   const mine = { child, root, url: null, ready: null, stopping: false };
-  mine.ready = watch(mine, browser);
+  const page = active?.scheme === 'file' ? active.fsPath : null;
+  mine.ready = watch(mine, browser && ((url) => startUrl(url, root, page, cfg.get('args'))));
   server = mine;
   showStatus();
   return mine.ready;
@@ -161,8 +165,11 @@ async function launch(uri, browser) {
 
 const launchOnce = singleFlight(launch);
 
-/** Follows the server's output and exit; resolves with it once it listens, or null. */
-function watch(mine, browser) {
+/**
+ * Follows the server's output and exit; resolves with it once it listens, or null. `pageAt`, if any,
+ * gives the page to open in the browser from the server's address.
+ */
+function watch(mine, pageAt) {
   const { child } = mine;
   return new Promise((resolve) => {
     let printed = '';
@@ -181,7 +188,7 @@ function watch(mine, browser) {
       mine.url = url;
       if (server === mine) showStatus();
       settleOnce(mine);
-      if (browser) openUrl(url);
+      if (pageAt) openUrl(pageAt(url));
     });
     child.stderr.on('data', (data) => output.append(data.toString()));
     child.on('error', (error) => {

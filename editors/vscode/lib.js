@@ -50,6 +50,17 @@ function pageUrl(base, root, file, sep = path.sep, relative = path.relative) {
   return new URL(parts.join('/'), base).href;
 }
 
+/**
+ * The page Go Live opens: that of `file` (the HTML file in the active editor, if any), else the server's
+ * root. Also the root for a file outside the served folder, one the server hides (a name starting with
+ * "."), and with --spa, whose HTML files besides index.html are mostly templates, not pages.
+ */
+function startUrl(base, root, file, extra = [], sep = path.sep, relative = path.relative) {
+  if (!file || !/\.html?$/i.test(file) || extra.includes('--spa')) return base;
+  if (relative(root, file).split(sep).some((name) => name.startsWith('.'))) return base;
+  return pageUrl(base, root, file, sep, relative) || base;
+}
+
 /** File name of the bundled binary on `platform`. */
 function binaryName(platform) {
   return platform === 'win32' ? 'live-serve.exe' : 'live-serve';
@@ -91,6 +102,7 @@ module.exports = {
   serveArgs,
   folderProblem,
   pageUrl,
+  startUrl,
   binaryName,
   chooseFolder,
   singleFlight,

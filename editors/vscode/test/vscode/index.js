@@ -192,6 +192,23 @@ exports.run = async function run() {
     await vscode.commands.executeCommand('liveServe.stop');
   });
 
+  await step('Go Live opens the page of the HTML file being edited, else the root', async () => {
+    const cfg = vscode.workspace.getConfiguration('liveServe');
+    await cfg.update('openBrowser', true, vscode.ConfigurationTarget.Workspace);
+    try {
+      for (const [file, page] of [['sub/page.html', '/sub/page.html'], ['style.css', '/']]) {
+        opened.length = 0;
+        await vscode.window.showTextDocument(vscode.Uri.file(path.join(root, file)));
+        await vscode.commands.executeCommand('liveServe.start');
+        assert.deepEqual(opened.map((u) => new URL(u).pathname), [page]);
+        await vscode.commands.executeCommand('liveServe.stop');
+      }
+    } finally {
+      await cfg.update('openBrowser', false, vscode.ConfigurationTarget.Workspace);
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    }
+  });
+
   const run = (...args) => vscode.commands.executeCommand(...args);
   const starting = () => /Starting/.test(api.statusText());
 

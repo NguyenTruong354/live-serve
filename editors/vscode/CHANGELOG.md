@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Go Live** opens the HTML file in the active editor. With another kind of file open, one outside the served folder, or `--spa`, it opens the root as before.
+- `/about` serves `about.html`, and HTML loaded with `fetch()` comes without the reload script.
+- Display name **live-serve-rs: Live Server with Live Reload, no Node**, and a README that starts with what the extension does.
+
 ## 0.4.3 (2026-10-20)
 
 - Display name **live-serve-rs: Go Live without Node**, as the VS Code Marketplace no longer accepts the old one. Nothing else changes.

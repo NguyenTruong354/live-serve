@@ -1,10 +1,23 @@
 # live-serve for VS Code
 
-Click **Go Live** in the status bar and your site opens in the browser. Save a file and the page reloads; save a stylesheet and it swaps in place, without a reload.
+Click **Go Live** in the status bar and the HTML page you are editing opens in the browser. Save a file and the page reloads; save a stylesheet and it swaps in place, without a reload.
 
 The server is [live-serve](https://github.com/NguyenTruong354/live-serve), a native binary of about 3 MB that comes inside the extension. Nothing else to install: no Node.js packages, no Rust.
 
 <img alt="Saving style.css swaps the stylesheet without a reload; saving index.html reloads the page" src="https://raw.githubusercontent.com/NguyenTruong354/live-serve/main/docs/images/demo.gif" width="800">
+
+## What it does
+
+- **Opens the page you are editing**, not just the site's root.
+- **Swaps CSS in place**, so the page keeps its state while you style it.
+- **Single-page apps:** `"liveServe.args": ["--spa"]` sends unknown routes to `index.html`.
+- **WSL, Docker and network drives:** `["--poll"]` finds changes where file events do not arrive. Folders opened with Remote - WSL need nothing.
+- **API without CORS:** `["--proxy", "/api=http://localhost:3000"]`.
+- **WebAssembly** with the right content type, and pages without their extension: `/about` serves `about.html`.
+- **No live reload when you do not want it:** `["--no-reload"]` serves your files as they are.
+- **HTTPS and phones over Wi-Fi:** see [HTTPS](#https).
+
+It is a separate project from Ritwick Dey's Live Server. Both use port 5500 by default; when one is running, live-serve takes the next free port.
 
 ## Install
 
@@ -16,7 +29,7 @@ From 0.4.2 the extension is `nguyentruong354.live-serve-rs` everywhere. On Open 
 
 ## Use
 
-- **Go Live** in the status bar starts the server for the open folder and opens the browser. It then shows **Port: 5500**; click it to stop.
+- **Go Live** in the status bar starts the server for the open folder and opens the browser: at the HTML file in the active editor, or at the site's root when another kind of file is open (always at the root with `--spa`). It then shows **Port: 5500**; click it to stop.
 - Right-click an HTML file and choose **Open with live-serve** to open that page.
 - Command Palette: **live-serve: Go Live**, **live-serve: Stop**.
 - The server's output is in **Output → live-serve**.
@@ -64,6 +77,10 @@ Windows (x64 and Arm), macOS (Apple Silicon and Intel) and Linux (x64 and Arm). 
 ## Privacy
 
 The extension and its server collect no data and send nothing anywhere on their own: no telemetry. See the [privacy policy](https://github.com/NguyenTruong354/live-serve/blob/main/PRIVACY.md).
+
+## Feedback
+
+Something missing or broken? [Open an issue](https://github.com/NguyenTruong354/live-serve/issues). If it works well for you, a rating on the [Marketplace](https://marketplace.visualstudio.com/items?itemName=nguyentruong354.live-serve-rs&ssr=false#review-details) helps others find it.
 
 ## License
 

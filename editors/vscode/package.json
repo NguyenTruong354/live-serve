@@ -1,7 +1,7 @@
 {
   "name": "live-serve-rs",
-  "displayName": "live-serve-rs: Go Live without Node",
-  "description": "Live reload for static sites from a small native server. Click Go Live; saving CSS swaps it in place.",
+  "displayName": "live-serve-rs: Live Server with Live Reload, no Node",
+  "description": "Click Go Live to open your HTML page in the browser with live reload. CSS swaps in place. SPA, HTTPS, API proxy, WSL and phones over Wi-Fi. A 3 MB native live server, no Node.js.",
   "version": "0.4.3",
   "publisher": "nguyentruong354",
   "license": "MIT",
@@ -27,8 +27,19 @@
     "go live",
     "dev server",
     "static server",
+    "localhost",
+    "web server",
+    "http server",
+    "auto refresh",
+    "browser sync",
+    "preview",
+    "https",
+    "proxy",
+    "spa",
+    "wsl",
     "html",
-    "css"
+    "css",
+    "javascript"
   ],
   "extensionKind": [
     "workspace"
