@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-23)
 
 - **Go Live** opens the HTML file in the active editor. With another kind of file open, one outside the served folder, or `--spa`, it opens the root as before.
 - **Preview in VS Code with live-serve** (right-click an HTML file, or the Command Palette) shows the page in a tab beside the editor, with live reload. Set `liveServe.openIn` to `editor` to have **Go Live** open pages there too.

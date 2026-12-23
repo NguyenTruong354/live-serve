@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-23)
 
 - `/about` serves `about.html`, as GitHub Pages and other static hosts do. A file or a folder's `index.html` of that name comes first; the page comes before a folder listing and before the `--spa` fallback.
 - HTML that a page's script asks for (`fetch`, `XMLHttpRequest`) comes without the reload script, so fragments and templates arrive as they are on disk. Browsers say who asks only on localhost and over HTTPS; from a phone over plain HTTP nothing changes.
