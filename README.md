@@ -1,7 +1,9 @@
 # live-serve
 
 [![CI](https://github.com/NguyenTruong354/live-serve/actions/workflows/ci.yml/badge.svg)](https://github.com/NguyenTruong354/live-serve/actions/workflows/ci.yml)
+[![VS Code installs](https://vsmarketplacebadges.dev/installs-short/nguyentruong354.live-serve-rs.svg?label=VS%20Code%20installs)](https://marketplace.visualstudio.com/items?itemName=nguyentruong354.live-serve-rs)
 [![crates.io](https://img.shields.io/crates/v/live-serve.svg)](https://crates.io/crates/live-serve)
+[![winget](https://img.shields.io/winget/v/NguyenTruong354.LiveServe)](https://github.com/microsoft/winget-pkgs/tree/master/manifests/n/NguyenTruong354/LiveServe)
 
 A tiny static dev server that reloads the page when files change. Think VS Code's Live Server, as a single binary of about 3 MB with no Node.js. Run it from the command line, from VS Code or from Zed, for any project on Windows, macOS and Linux.
 
@@ -31,8 +33,7 @@ Static files cost the same for both; the difference is everything around them. I
 1. **Install** with your package manager:
    ```
    brew install nguyentruong354/tap/live-serve        # macOS, Linux
-   scoop bucket add nguyentruong354 https://github.com/NguyenTruong354/scoop-bucket
-   scoop install live-serve                           # Windows
+   winget install NguyenTruong354.LiveServe           # Windows
    cargo install live-serve                           # anywhere with Rust
    ```
    More ways, including prebuilt archives that need nothing installed, are under [Install](#install).
@@ -52,12 +53,13 @@ Common cases:
 | You want to | Run |
 |---|---|
 | serve a built single-page app | `live-serve ./dist --spa` |
-| open it on your phone over Wi-Fi | `live-serve --host 0.0.0.0`, then the `on your network` address it prints |
+| open it on your phone over Wi-Fi | `live-serve --host 0.0.0.0`, then scan the QR code it prints (or type the `on your network` address) |
 | use a custom name (hosts file, tunnel) | `live-serve --allow-host myapp.test` |
 | let pages on other origins `fetch` from it | `live-serve --cors` |
 | stop reloads from a busy build folder | `live-serve --ignore dist,coverage` |
 | reload from WSL, Docker or a network drive | `live-serve --poll` |
 | open a page other than the root | `live-serve --open=docs/` |
+| read the console of the page on your phone | `live-serve --console --host 0.0.0.0`; see [Console](#console) |
 | call your API server without CORS | `live-serve --proxy /api=http://localhost:3000`; see [Proxy](#proxy) |
 | serve over HTTPS (camera, service workers on a phone) | `live-serve --https`, or `--cert` and `--key` from mkcert; see [HTTPS](#https) |
 
@@ -76,6 +78,7 @@ Troubleshooting:
 - **Never stale.** Every response carries `Cache-Control: no-store`, so you always get the latest build.
 - **Directory listings** for folders without an `index.html`: a clickable path, icons by file type, size and last-modified columns (in your local time), and a filter box (press `/`). They follow your system's light or dark theme, work on phones, and stay light: a folder of 1,200 entries renders in about 2 ms.
 - **Media friendly.** Files stream from disk, with HTTP Range support so audio and video can seek.
+- **URLs without `.html`.** `/about` serves `about.html`, as static hosts do.
 - **Single-page apps.** With `--spa`, unknown routes serve `/index.html`; missing assets still return 404.
 - **Proxy to your API.** `--proxy /api=http://localhost:3000` sends requests under `/api` to a backend, so the page calls it on its own origin, without CORS.
 - **HTTPS when you need it.** `--https` makes a self-signed certificate (with your network address, for phones); `--cert` and `--key` take a trusted one from mkcert. Live reload follows over `wss://`. See [HTTPS](#https).
@@ -107,11 +110,13 @@ scoop install live-serve
 
 Upgrade with `scoop update live-serve`.
 
-**winget** (Windows): the package `NguyenTruong354.LiveServe` is [waiting for review](https://github.com/microsoft/winget-pkgs/pull/455749). Once it is accepted:
+**[winget](https://learn.microsoft.com/windows/package-manager/winget/)** (Windows, already there on Windows 11):
 
 ```
 winget install NguyenTruong354.LiveServe
 ```
+
+Upgrade with `winget upgrade NguyenTruong354.LiveServe`.
 
 **From [crates.io](https://crates.io/crates/live-serve)** (any platform with [Rust](https://rustup.rs)):
 
@@ -157,12 +162,14 @@ live-serve init <vscode|zed> [DIR] [--port N]
 | `--dotfiles` | off | serve files and folders whose names start with `.` (`.well-known` is always served) |
 | `--no-reload` | off | plain static server: no injected script, no file watching |
 | `--poll` | off | scan for changes every 300 ms (skipping ignored folders) instead of using file system events; for WSL, Docker volumes and network drives, where events do not arrive. Reloads take about half a second instead of about 130 ms |
+| `--console` | off | print the console output and errors of the pages it serves, phones included. See [Console](#console) |
 | `--open` | off | open the default browser once the server is up |
 | `--open=PAGE` | | the same, at a page (`--open=docs/`, `--open=about.html`) |
 | `--https` | off | serve over HTTPS with a self-signed certificate, made and kept for you; the browser warns once |
 | `--proxy PATH=URL` | | send requests under `PATH` to another local server, `PATH` replaced by `URL`'s path; repeat for more. See [Proxy](#proxy) |
 | `--cert FILE` `--key FILE` | | serve over HTTPS with this certificate and its unencrypted private key (PEM), e.g. from mkcert |
 | `--exit-on-stdin-close` | off | stop when standard input closes; for editors and tools that start live-serve, so it never outlives them (the VS Code extension uses it) |
+| `--qr-svg URL` | | print a QR code of `URL` as an SVG image and exit; for editors (the VS Code extension uses it) |
 | `-V, --version` | | |
 | `-h, --help` | | |
 
@@ -194,6 +201,24 @@ Then `fetch("/api/users")` goes to `http://localhost:3000/users`. As in VS Code'
 - With `--host 0.0.0.0` (or any address other devices reach), they reach the backend through live-serve too, even when the backend itself listens on this machine only. live-serve says so at start; leave `--proxy` out, or keep the default host, when the backend must stay private.
 - In Git Bash on Windows, write the path without its leading slash (`--proxy api=http://localhost:3000`): Git Bash rewrites arguments that start with `/` into Windows paths.
 
+## Console
+
+With `--console`, pages send their console output, uncaught errors, unhandled rejections and files that failed to load, and live-serve prints them. That is most useful for a phone, which shows no console:
+
+```
+live-serve --console --host 0.0.0.0
+```
+
+```
+[iPhone · Safari 18.4] opened /about.html
+[iPhone · Safari 18.4] error: Uncaught TypeError: menu is null (http://192.168.1.20:5500/app.js:12:3)
+```
+
+- The phone needs nothing installed: it opens the page over Wi-Fi.
+- What is printed is text from the page: anyone who can open the page can send some. Control characters are dropped, and beyond 100 messages a second a page's messages are skipped.
+- In the browser's own developer tools, messages then point at `console.js` instead of the line that logged them. Without `--console` nothing is added to pages.
+- Pages whose Content-Security-Policy blocks scripts or WebSockets from their own address send nothing.
+
 ## HTTPS
 
 On your own computer you rarely need it: browsers treat `http://localhost` and `http://127.0.0.1` as secure, so the camera, service workers, `crypto.subtle` and the clipboard work there. Over Wi-Fi it is another matter: a phone that opens `http://192.168.1.20:5500` gets none of them. Two ways to serve HTTPS:
@@ -220,7 +245,7 @@ Either way, the reload script connects over `wss://` by itself, and a plain `htt
 
 ## VS Code
 
-**The extension:** install **live-serve-rs: Go Live without Node** (`nguyentruong354.live-serve-rs`) from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=nguyentruong354.live-serve-rs), from [Open VSX](https://open-vsx.org/extension/nguyentruong354/live-serve-rs) for VSCodium, Cursor and Windsurf, or as the `.vsix` for your platform from [Releases](https://github.com/NguyenTruong354/live-serve/releases). It brings its own server binary, so nothing else needs installing. Click **Go Live** in the status bar; saving reloads the page, and saving CSS swaps it in place. Its settings are in [its README](editors/vscode/README.md).
+**The extension:** install **live-serve-rs: Live Server with Live Reload, no Node** (`nguyentruong354.live-serve-rs`) from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=nguyentruong354.live-serve-rs), from [Open VSX](https://open-vsx.org/extension/nguyentruong354/live-serve-rs) for VSCodium, Cursor and Windsurf, or as the `.vsix` for your platform from [Releases](https://github.com/NguyenTruong354/live-serve/releases). It brings its own server binary, so nothing else needs installing. Click **Go Live** in the status bar to open the HTML page you are editing; saving reloads the page, and saving CSS swaps it in place. Its settings are in [its README](editors/vscode/README.md).
 
 ```
 code --install-extension nguyentruong354.live-serve-rs

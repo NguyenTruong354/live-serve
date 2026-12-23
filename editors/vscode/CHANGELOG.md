@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Go Live** opens the HTML file in the active editor. With another kind of file open, one outside the served folder, or `--spa`, it opens the root as before.
+- **Preview in VS Code with live-serve** (right-click an HTML file, or the Command Palette) shows the page in a tab beside the editor, with live reload. Set `liveServe.openIn` to `editor` to have **Go Live** open pages there too.
+- **Open on Phone with live-serve (QR Code)** shows a code that opens the page on a phone on the same Wi-Fi. A server that listens on this computer only is started again on all addresses, on the same port, until you stop it. The phone's console output and errors appear in **Output → live-serve**.
+- `liveServe.console` shows the console of every page there, not only with **Open on Phone**.
+- `/about` serves `about.html`, and HTML loaded with `fetch()` comes without the reload script.
+- Display name **live-serve-rs: Live Server with Live Reload, no Node**, and a README that starts with what the extension does.
+
 ## 0.4.3 (2026-10-20)
 
 - Display name **live-serve-rs: Go Live without Node**, as the VS Code Marketplace no longer accepts the old one. Nothing else changes.

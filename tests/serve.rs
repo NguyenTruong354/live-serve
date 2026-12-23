@@ -71,6 +71,40 @@ async fn serves_html_with_reload_script_and_no_cache() {
 }
 
 #[tokio::test]
+async fn html_fetched_by_a_script_comes_without_the_reload_script() {
+    let port = start(site("fetched")).await;
+    let plain = "<html><body><h1>hi</h1></body></html>";
+    let (head, body) = request(port, "/", "Sec-Fetch-Dest: empty\r\nSec-Fetch-Mode: cors\r\n").await;
+    assert!(head.contains("content-type: text/html; charset=utf-8"));
+    assert_eq!(body, plain);
+    for page in [
+        "Sec-Fetch-Dest: document\r\nSec-Fetch-Mode: navigate\r\n",
+        "Sec-Fetch-Dest: iframe\r\nSec-Fetch-Mode: navigate\r\n",
+        // A service worker's fetch(event.request) for a page.
+        "Sec-Fetch-Dest: empty\r\nSec-Fetch-Mode: navigate\r\n",
+        // <link rel=prefetch>: shown as a page later.
+        "Sec-Fetch-Dest: empty\r\nSec-Fetch-Mode: no-cors\r\nSec-Purpose: prefetch\r\n",
+    ] {
+        let (_, body) = request(port, "/", page).await;
+        assert!(body.contains("/__live/ws"), "{page}");
+    }
+}
+
+#[tokio::test]
+async fn serves_a_page_without_its_extension_before_the_spa_fallback() {
+    let root = site("clean-urls");
+    std::fs::write(root.join("about.html"), "<h1>about</h1>").unwrap();
+    let mut cfg = Config::new(root);
+    cfg.spa = true;
+    let port = start_with(cfg).await;
+    let (head, body) = get(port, "/about").await;
+    assert!(head.starts_with("http/1.1 200") && head.contains("content-type: text/html"), "{head}");
+    assert!(body.contains("<h1>about</h1>") && body.contains("/__live/ws"));
+    let (_, body) = get(port, "/settings").await;
+    assert!(body.contains("<h1>hi</h1>"));
+}
+
+#[tokio::test]
 async fn serves_other_files_untouched_and_refuses_escapes() {
     let port = start(site("files")).await;
     let (head, body) = get(port, "/app.js?v=2").await;
@@ -186,11 +220,62 @@ async fn redirects_directories_relatively() {
     }
 }
 
+#[tokio::test]
+async fn pages_send_their_console_only_when_asked() {
+    let root = site("console");
+    let (tx, mut printed) = mpsc::channel(200);
+    let mut cfg = Config::new(root.clone());
+    cfg.console = Some(tx);
+    let port = start_with(cfg).await;
+    let tag = "<script src=\"/__live/console.js\"></script>";
+    let (_, page) = get(port, "/").await;
+    assert!(page.starts_with(&format!("<html>{tag}<body>")) && page.contains("/__live/ws"), "{page}");
+    let (_, fetched) = request(port, "/", "Sec-Fetch-Dest: empty\r\nSec-Fetch-Mode: cors\r\n").await;
+    assert!(!fetched.contains("<script"), "{fetched}");
+    let (head, script) = get(port, "/__live/console.js").await;
+    assert!(head.contains("content-type: text/javascript") && script.contains("/__live/console"));
+
+    let (head, _) = ws_open_at(port, "/__live/console", "Origin: https://evil.example\r\n").await;
+    assert!(head.starts_with("HTTP/1.1 403"), "{head}");
+
+    let (head, mut s) = ws_open_at(port, "/__live/console", "User-Agent: x (iPhone) Version/18.4 Mobile/1 Safari/604.1\r\n").await;
+    assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+    for _ in 0..150 {
+        ws_write(&mut s, "ehi\n\u{1b}[31mthere").await;
+    }
+    s.shutdown().await.unwrap();
+    let mut entries = Vec::new();
+    while let Ok(Some(entry)) = tokio::time::timeout(Duration::from_secs(2), printed.recv()).await {
+        entries.push(entry);
+        if entries.last().unwrap().contains("skipped") {
+            break;
+        }
+    }
+    assert_eq!(entries[0], "[iPhone · Safari 18.4] error: hi\n    [31mthere");
+    assert_eq!(entries.len(), 101, "a flood is cut");
+    assert_eq!(entries[100], "[iPhone · Safari 18.4] … 50 more messages skipped");
+
+    let plain = start(root).await;
+    assert!(!get(plain, "/").await.1.contains("console.js"));
+    assert!(get(plain, "/__live/console.js").await.0.starts_with("http/1.1 404"));
+}
+
+/// Sends `text` (under 126 bytes) as a browser would, masked (with zeros).
+async fn ws_write(s: &mut TcpStream, text: &str) {
+    let mut frame = vec![0x81, 0x80 | text.len() as u8, 0, 0, 0, 0];
+    frame.extend_from_slice(text.as_bytes());
+    s.write_all(&frame).await.unwrap();
+}
+
 /// Opens a WebSocket to /__live/ws with extra header lines and returns the response head and stream.
 async fn ws_open(port: u16, headers: &str) -> (String, TcpStream) {
+    ws_open_at(port, "/__live/ws", headers).await
+}
+
+async fn ws_open_at(port: u16, path: &str, headers: &str) -> (String, TcpStream) {
     let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     let req = format!(
-        "GET /__live/ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n{headers}\r\n"
+        "GET {path} HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n{headers}\r\n"
     );
     s.write_all(req.as_bytes()).await.unwrap();
     let mut head = Vec::new();

@@ -130,6 +130,15 @@ fn on_all_addresses_it_also_prints_the_network_address() {
 }
 
 #[test]
+fn prints_a_qr_code_as_an_svg_and_exits() {
+    let (code, out) = run(&["--qr-svg", "http://192.168.1.20:5500/"]);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.starts_with("<svg ") && out.trim_end().ends_with("</svg>"), "{out}");
+    let (code, _) = run(&["--qr-svg"]);
+    assert_eq!(code, Some(2));
+}
+
+#[test]
 fn on_loopback_it_prints_only_the_local_address() {
     let mut server = Server::start("loopback", &["--exit-on-stdin-close"]);
     server.until("live-serve: http://127.0.0.1:");

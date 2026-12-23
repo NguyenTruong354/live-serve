@@ -1,4 +1,4 @@
-//! live-serve [DIR] [--port N] [--host H] [--ignore a,b] [--allow-host a,b] [--cors] [--dotfiles] [--poll]
+//! live-serve [DIR] [--port N] [--host H] [--ignore a,b] [--allow-host a,b] [--cors] [--dotfiles] [--poll] [--console]
 //!            [--https | --cert FILE --key FILE] [--proxy PATH=URL]... [--open[=PAGE]]
 //! live-serve init <vscode|zed> [DIR] [--port N]
 
@@ -27,6 +27,7 @@ Options:
       --cors        send Access-Control-Allow-Origin: *, so other sites can read the files
       --dotfiles    serve names starting with \".\" (.env, .git); hidden by default
       --no-reload   plain static server: no injected script, no file watching
+      --console     print the console output and errors of the pages it serves, phones included
       --poll        scan for changes every 300 ms (skipping ignored folders) instead of
                     using file system events, for WSL, Docker volumes and network drives
                     where events do not arrive; reloads take about half a second
@@ -43,6 +44,7 @@ Options:
       --exit-on-stdin-close
                     stop when standard input closes: for editors and tools that start
                     live-serve, so it never outlives them
+      --qr-svg URL  print a QR code of URL as an SVG image, and exit; for editors
   -V, --version     print the version
   -h, --help        print this help";
 
@@ -63,6 +65,7 @@ struct ServeArgs {
     exit_on_stdin_close: bool,
     https: Https,
     proxies: Vec<Proxy>,
+    console: bool,
 }
 
 /// How to serve HTTPS, if at all.
@@ -78,6 +81,8 @@ enum Https {
 enum Command {
     Help,
     Version,
+    /// `--qr-svg`: print this text as a QR code and exit.
+    QrSvg(String),
     Serve(ServeArgs),
     Init { editor: Editor, root: PathBuf, port: u16 },
 }
@@ -108,12 +113,14 @@ fn parse(args: Vec<String>) -> Result<Command, String> {
         exit_on_stdin_close: false,
         https: Https::Off,
         proxies: vec![],
+        console: false,
     };
     let (mut cert, mut key, mut self_signed) = (None, None, false);
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
             "-V" | "--version" => return Ok(Command::Version),
+            "--qr-svg" => return Ok(Command::QrSvg(iter.next().ok_or("--qr-svg needs an address")?)),
             "-p" | "--port" => {
                 let v = iter.next().ok_or("--port needs a number")?;
                 serve.port = v.parse().map_err(|_| format!("invalid port: {v}"))?;
@@ -133,6 +140,7 @@ fn parse(args: Vec<String>) -> Result<Command, String> {
             "--spa" => serve.spa = true,
             "--no-reload" => serve.reload = false,
             "--poll" => serve.poll = true,
+            "--console" => serve.console = true,
             "--open" => serve.open = Some(String::new()),
             // Only with "=": a bare word after --open stays the folder to serve.
             s if s.starts_with("--open=") => serve.open = Some(s["--open=".len()..].to_string()),
@@ -240,7 +248,14 @@ async fn run_serve(args: ServeArgs) -> ExitCode {
     say(&format!("live-serve: {url}"));
     // Say which address other devices should open, after the line above, which editors read as the URL.
     if let Some(ip) = lan {
-        say(&format!("live-serve: on your network: {}", display_url(&ip.to_string(), port, https)));
+        let lan_url = display_url(&ip.to_string(), port, https);
+        say(&format!("live-serve: on your network: {lan_url}"));
+        // For a phone's camera; not for editors and tools reading the output.
+        if std::io::IsTerminal::is_terminal(&std::io::stdout())
+            && let Some(code) = live_serve::qr::lines(&lan_url)
+        {
+            say(&code.join("\n"));
+        }
     }
     for rule in &args.proxies {
         let path = if rule.prefix.is_empty() { "/" } else { &rule.prefix };
@@ -270,6 +285,7 @@ async fn run_serve(args: ServeArgs) -> ExitCode {
     cfg.poll = args.poll;
     cfg.tls = tls;
     cfg.proxies = args.proxies;
+    cfg.console = args.console.then(printer);
     // The name it was started on is answered too, e.g. `--host mybox.lan`.
     cfg.allowed_hosts = args.allow_host;
     cfg.allowed_hosts.push(args.host);
@@ -290,6 +306,18 @@ async fn run_serve(args: ServeArgs) -> ExitCode {
             ExitCode::SUCCESS
         }
     }
+}
+
+/// Prints what is sent to it, on a thread of its own: standard output may be a pipe whose reader is slow,
+/// which must not hold up the server.
+fn printer() -> tokio::sync::mpsc::Sender<String> {
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(1000);
+    std::thread::spawn(move || {
+        while let Some(entry) = rx.blocking_recv() {
+            say(&entry);
+        }
+    });
+    tx
 }
 
 /// Resolves once standard input reaches its end, when `enabled`; never otherwise. An editor that starts
@@ -407,6 +435,16 @@ async fn main() -> ExitCode {
             println!("live-serve {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
+        Ok(Command::QrSvg(text)) => match live_serve::qr::svg(&text) {
+            Some(svg) => {
+                say(&svg);
+                ExitCode::SUCCESS
+            }
+            None => {
+                eprintln!("live-serve: error: too long for a QR code");
+                ExitCode::from(1)
+            }
+        },
         Ok(Command::Init { editor, root, port }) => run_init(editor, &root, port),
         Ok(Command::Serve(args)) => run_serve(args).await,
         Err(e) => {

@@ -6,10 +6,16 @@ const os = require('node:os');
 const path = require('node:path');
 const {
   findUrl,
+  findNetworkUrl,
+  onAllAddresses,
+  exposureNotes,
+  phoneHtml,
+  hasBrowserOptions,
   urlPort,
   serveArgs,
   folderProblem,
   pageUrl,
+  startUrl,
   binaryName,
   chooseFolder,
   singleFlight,
@@ -126,6 +132,48 @@ test('refuses files outside the root', () => {
 
 test('keeps names that only start with two dots', () => {
   assert.equal(posix('/site', '/site/..notes.html'), 'http://127.0.0.1:5500/..notes.html');
+});
+
+test('Go Live opens the page being edited, else the root', () => {
+  const at = (file, extra) => startUrl(base, '/site', file, extra, '/', path.posix.relative);
+  assert.equal(at('/site/docs/about.html'), 'http://127.0.0.1:5500/docs/about.html');
+  assert.equal(at('/site/a.HTM'), 'http://127.0.0.1:5500/a.HTM');
+  assert.equal(at('/site/index.html'), base);
+  for (const file of [null, '/site/style.css', '/other/a.html', '/site/.drafts/a.html', '/site/.a.html']) assert.equal(at(file), base);
+  assert.equal(at('/site/app.component.html', ['--spa']), base, 'a template of a single-page app');
+  assert.equal(startUrl(base, 'C:\\site', 'C:\\site\\sub\\a.html', [], '\\', path.win32.relative), 'http://127.0.0.1:5500/sub/a.html');
+});
+
+test('finds the address for other devices, once its line is whole', () => {
+  const printed = 'live-serve: http://localhost:5500/\nlive-serve: on your network: http://192.168.1.20:5500/';
+  assert.equal(findNetworkUrl(printed), null);
+  assert.equal(findNetworkUrl(printed + '\r\n'), 'http://192.168.1.20:5500/');
+  assert.equal(findNetworkUrl('live-serve: http://127.0.0.1:5500/\n'), null);
+});
+
+test('knows from the arguments whether other devices reach the server; the last --host counts', () => {
+  const on = (host, extra) => onAllAddresses(serveArgs('/site', { port: 5500, host, extra }));
+  assert.ok(on('0.0.0.0') && on('::') && on('127.0.0.1', ['--host', '0.0.0.0']));
+  assert.ok(!on('127.0.0.1') && !on('') && !on('0.0.0.0', ['--host', '127.0.0.1']) && !on('192.168.1.20'));
+});
+
+test('says what else the network reaches: hidden files and proxied servers', () => {
+  assert.deepEqual(exposureNotes(['--spa']), []);
+  assert.match(exposureNotes(['--dotfiles']).join(), /\.env/);
+  assert.match(exposureNotes(['--proxy', '/api=http://localhost:3000']).join(), /--proxy/);
+});
+
+test('the phone panel shows the code and the address, escaped, without scripts', () => {
+  const html = phoneHtml('http://10.0.0.2:5500/a.html?x=1&y=<b>', '<svg id="code"></svg>', ['files in C:\\<site>']);
+  assert.match(html, /<svg id="code">/);
+  assert.match(html, /default-src 'none'/);
+  assert.ok(html.includes('x=1&#38;y=&#60;b&#62;') && html.includes('&#60;site&#62;'));
+  assert.ok(!html.includes('<script') && !html.includes('<b>'));
+  assert.match(phoneHtml('http://10.0.0.2/', null, []), /Type this address/);
+});
+
+test('knows which VS Code versions open their browser to the side', () => {
+  assert.deepEqual(['1.85.0', '1.120.2', '1.121.0', '1.151.1-insider', '2.0.0'].map(hasBrowserOptions), [false, false, true, true, true]);
 });
 
 test('names the binary per platform', () => {
