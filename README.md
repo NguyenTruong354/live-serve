@@ -31,8 +31,7 @@ Static files cost the same for both; the difference is everything around them. I
 1. **Install** with your package manager:
    ```
    brew install nguyentruong354/tap/live-serve        # macOS, Linux
-   scoop bucket add nguyentruong354 https://github.com/NguyenTruong354/scoop-bucket
-   scoop install live-serve                           # Windows
+   winget install NguyenTruong354.LiveServe           # Windows
    cargo install live-serve                           # anywhere with Rust
    ```
    More ways, including prebuilt archives that need nothing installed, are under [Install](#install).
@@ -109,11 +108,13 @@ scoop install live-serve
 
 Upgrade with `scoop update live-serve`.
 
-**winget** (Windows): the package `NguyenTruong354.LiveServe` is [waiting for review](https://github.com/microsoft/winget-pkgs/pull/455749). Once it is accepted:
+**[winget](https://learn.microsoft.com/windows/package-manager/winget/)** (Windows, already there on Windows 11):
 
 ```
 winget install NguyenTruong354.LiveServe
 ```
+
+Upgrade with `winget upgrade NguyenTruong354.LiveServe`.
 
 **From [crates.io](https://crates.io/crates/live-serve)** (any platform with [Rust](https://rustup.rs)):
 
