@@ -209,6 +209,98 @@ exports.run = async function run() {
     }
   });
 
+  await step('Preview loads the page beside the editor, reloads it on save, and uses its tab again', async () => {
+    const tabs = () => vscode.window.tabGroups.all.flatMap((group) => group.tabs);
+    // The page tells this server each time it loads.
+    const loads = [];
+    const beacon = http.createServer((req, res) => (loads.push(req.url), res.end()));
+    await new Promise((r) => beacon.listen(0, '127.0.0.1', r));
+    const html = (name) => `<h1>x</h1><img src="http://127.0.0.1:${beacon.address().port}/${name}">`;
+    const seen = path.join(root, 'sub', 'seen.html');
+    fs.writeFileSync(seen, html('first'));
+    fs.writeFileSync(path.join(root, 'other.html'), html('other'));
+    opened.length = 0;
+    try {
+      await vscode.window.showTextDocument(vscode.Uri.file(path.join(root, 'index.html')));
+      await vscode.commands.executeCommand('liveServe.preview', vscode.Uri.file(seen));
+      await until(() => loads.includes('/first'), 'the preview to load');
+      assert.deepEqual(tabs().map((t) => t.group.viewColumn), [1, 2], 'beside the editor');
+      await new Promise((r) => setTimeout(r, 500)); // its reload socket connects
+      fs.writeFileSync(seen, html('second'));
+      await until(() => loads.includes('/second'), 'the preview to reload');
+      await vscode.commands.executeCommand('liveServe.preview', vscode.Uri.file(path.join(root, 'other.html')));
+      await until(() => loads.includes('/other'), 'the other page');
+      assert.equal(tabs().length, 2, 'the same tab');
+      assert.deepEqual(opened, [], 'no other browser opened');
+    } finally {
+      beacon.close();
+      beacon.closeAllConnections();
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      await vscode.commands.executeCommand('liveServe.stop');
+    }
+  });
+
+  await step('liveServe.openIn "editor" makes Go Live and Open use that tab', async () => {
+    const previewed = [];
+    api.setPreviewer(async (url) => previewed.push(new URL(url).pathname));
+    const cfg = vscode.workspace.getConfiguration('liveServe');
+    await cfg.update('openIn', 'editor', vscode.ConfigurationTarget.Workspace);
+    await cfg.update('openBrowser', true, vscode.ConfigurationTarget.Workspace);
+    try {
+      await vscode.commands.executeCommand('liveServe.start');
+      await vscode.commands.executeCommand('liveServe.open', vscode.Uri.file(path.join(root, 'sub', 'page.html')));
+      assert.deepEqual(previewed, ['/', '/sub/page.html']);
+      assert.deepEqual(opened, []);
+    } finally {
+      await cfg.update('openIn', undefined, vscode.ConfigurationTarget.Workspace);
+      await cfg.update('openBrowser', false, vscode.ConfigurationTarget.Workspace);
+      await vscode.commands.executeCommand('liveServe.stop');
+    }
+  });
+
+  await step('a preview the editor cannot show opens in the browser', async () => {
+    api.setPreviewer(async () => { throw new Error('no such command'); });
+    opened.length = 0;
+    await vscode.commands.executeCommand('liveServe.preview', vscode.Uri.file(path.join(root, 'index.html')));
+    assert.equal(opened.length, 1);
+    await vscode.commands.executeCommand('liveServe.stop');
+  });
+
+  await step('Open on Phone restarts on the network, same port, and shows a QR code', async () => {
+    const page = vscode.Uri.file(path.join(root, 'sub', 'page.html'));
+    await vscode.commands.executeCommand('liveServe.start');
+    const before = api.state();
+    assert.equal(before.network, null);
+    api.takeError();
+    await vscode.commands.executeCommand('liveServe.phone', page);
+    const now = api.state();
+    if (!now.network) {
+      assert.match(api.takeError(), /no network address/);
+      console.log('ok - (skipped: no network on this machine)');
+    } else {
+      assert.notEqual(now.pid, before.pid);
+      assert.equal(new URL(now.network).port, new URL(before.url).port);
+      assert.equal((await get(now.network)).status, 200);
+      const html = api.phoneHtml();
+      assert.match((await get(now.network)).body, /__live\/console\.js/, "the phone's console is sent");
+      assert.match(html, /Output → live-serve/);
+      assert.match(html, /<svg /);
+      assert.ok(html.includes(`${now.network}sub/page.html`), html);
+      await vscode.commands.executeCommand('liveServe.phone', page);
+      assert.equal(api.state().pid, now.pid, 'already on the network: no restart');
+    }
+    await vscode.commands.executeCommand('liveServe.stop');
+    await until(() => !api.phoneHtml(), 'the panel to close with its server');
+    await Promise.all([vscode.commands.executeCommand('liveServe.phone', page), vscode.commands.executeCommand('liveServe.phone', page)]);
+    assert.ok(api.state().url, 'two at once leave one server running');
+    await vscode.commands.executeCommand('liveServe.stop');
+    await vscode.commands.executeCommand('liveServe.start');
+    assert.equal(api.state().network, null, 'the next Go Live is private again');
+    assert.doesNotMatch((await get(api.state().url)).body, /console\.js/);
+    await vscode.commands.executeCommand('liveServe.stop');
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  });
+
   const run = (...args) => vscode.commands.executeCommand(...args);
   const starting = () => /Starting/.test(api.statusText());
 

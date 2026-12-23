@@ -6,9 +6,11 @@
 //! - Answers only host names that point at this machine on purpose, hides dotfiles, and sends no CORS
 //!   header unless asked, so other websites cannot read the files.
 
+mod console;
 pub mod init;
 pub mod listing;
 pub mod proxy;
+pub mod qr;
 pub mod tls;
 
 pub use listing::{Entry, directory_listing};
@@ -106,11 +108,67 @@ fn inject(html: &[u8], script: &str) -> Vec<u8> {
         .windows(7)
         .rposition(|w| w.eq_ignore_ascii_case(b"</body>"))
         .unwrap_or(html.len());
+    insert_at(html, at, script)
+}
+
+fn insert_at(html: &[u8], at: usize, script: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(html.len() + script.len());
     out.extend_from_slice(&html[..at]);
     out.extend_from_slice(script.as_bytes());
     out.extend_from_slice(&html[at..]);
     out
+}
+
+/// Inserts `script` before anything else the page runs: after what may come before the first content (a
+/// byte order mark, the doctype, comments, `<html>` and `<head>`). Never before the doctype, which would put
+/// the page in quirks mode, and never by searching further on, where "<head>" may be text in a script.
+/// UTF-16 pages are left alone: ASCII in the middle of one would garble it.
+fn inject_first(html: &[u8], script: &str) -> Vec<u8> {
+    if html.starts_with(&[0xff, 0xfe]) || html.starts_with(&[0xfe, 0xff]) {
+        return html.to_vec();
+    }
+    let mut at = if html.starts_with(&[0xef, 0xbb, 0xbf]) { 3 } else { 0 };
+    let mut insert = at;
+    loop {
+        at += html[at..].iter().take_while(|b| b.is_ascii_whitespace()).count();
+        let rest = &html[at..];
+        let is = |name: &[u8]| {
+            rest.get(..name.len()).is_some_and(|w| w.eq_ignore_ascii_case(name))
+                && rest.get(name.len()).is_some_and(|&b| b == b'>' || b == b'/' || b.is_ascii_whitespace())
+        };
+        let comment = rest.starts_with(b"<!--");
+        let end = if comment {
+            rest.windows(3).position(|w| w == b"-->").map(|i| i + 3)
+        } else if is(b"<!doctype") || is(b"<html") || is(b"<head") {
+            tag_end(rest)
+        } else {
+            None
+        };
+        let Some(end) = end else { break };
+        at += end;
+        if !comment {
+            insert = at;
+        }
+        if is(b"<head") {
+            break;
+        }
+    }
+    insert_at(html, insert, script)
+}
+
+/// The length of the tag `html` starts with, `>` included; a `>` in a quoted attribute does not end it.
+fn tag_end(html: &[u8]) -> Option<usize> {
+    let mut quote = None;
+    for (i, &b) in html.iter().enumerate() {
+        match quote {
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None if b == b'"' || b == b'\'' => quote = Some(b),
+            None if b == b'>' => return Some(i + 1),
+            None => {}
+        }
+    }
+    None
 }
 
 /// What a URL path names under the served folder.
@@ -334,11 +392,14 @@ pub struct Config {
     pub tls: Option<Arc<rustls::ServerConfig>>,
     /// `--proxy` rules: requests under these paths go to other local servers.
     pub proxies: Vec<proxy::Proxy>,
+    /// `--console`: pages send their console output and errors, and each entry goes here to be printed.
+    pub console: Option<mpsc::Sender<String>>,
 }
 
 impl Config {
     /// Serve `root` with the defaults: reload on, no SPA fallback, nothing extra ignored,
-    /// no CORS, dotfiles hidden, only local host names, native file events, plain HTTP, no proxies.
+    /// no CORS, dotfiles hidden, only local host names, native file events, plain HTTP, no proxies,
+    /// no console output from pages.
     pub fn new(root: PathBuf) -> Config {
         Config {
             root,
@@ -351,6 +412,7 @@ impl Config {
             poll: false,
             tls: None,
             proxies: vec![],
+            console: None,
         }
     }
 }
@@ -493,16 +555,24 @@ struct AppState {
     proxies: Arc<Vec<proxy::Proxy>>,
     forwarder: proxy::Forwarder,
     https: bool,
+    console: Option<mpsc::Sender<String>>,
 }
 
-/// Routes: `/__live/ws` is the WebSocket (when reloading), everything else a static file;
+/// Routes: `/__live/ws` is the WebSocket (when reloading), `/__live/console` and its script take the
+/// pages' console output (when asked), everything else is a static file;
 /// every response passes through `guard`.
 fn router(state: AppState) -> Router {
-    let routes = if state.reload {
+    let mut routes = if state.reload {
         Router::new().route("/__live/ws", get(ws_handler))
     } else {
         Router::new()
     };
+    if state.console.is_some() {
+        routes = routes.route("/__live/console", get(console_handler)).route(
+            "/__live/console.js",
+            get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], console::SCRIPT) }),
+        );
+    }
     routes
         .fallback(file_handler)
         .layer(middleware::from_fn_with_state(state.clone(), guard))
@@ -555,7 +625,7 @@ async fn file_handler(State(state): State<AppState>, request: Request) -> Respon
                 return redirect(&format!("./{last}/"));
             }
             let html = list_dir(&url_path, &dir, state.dotfiles).await.into_bytes();
-            let mut response = html_response(&state, html, LISTING_RELOAD_SCRIPT);
+            let mut response = html_response(&state, html, if by_script { "" } else { LISTING_RELOAD_SCRIPT });
             response.headers_mut().insert(LISTING_HEADER, HeaderValue::from_static("listing"));
             return response;
         }
@@ -568,7 +638,11 @@ async fn file_handler(State(state): State<AppState>, request: Request) -> Respon
 
     if is_html(&path) {
         return match tokio::fs::read(&path).await {
-            Ok(bytes) => html_response(&state, bytes, if by_script { "" } else { RELOAD_SCRIPT }),
+            Ok(bytes) if by_script => html_response(&state, bytes, ""),
+            Ok(bytes) if state.console.is_some() => {
+                html_response(&state, inject_first(&bytes, console::SCRIPT_TAG), RELOAD_SCRIPT)
+            }
+            Ok(bytes) => html_response(&state, bytes, RELOAD_SCRIPT),
             Err(_) => not_found(),
         };
     }
@@ -650,10 +724,12 @@ fn read_entries(dir: &Path, dotfiles: bool) -> Vec<Entry> {
 /// Whether a page's script asked for this (`fetch`, `XMLHttpRequest`), not the browser for a page or a
 /// frame. Such HTML is a fragment or data, which the reload script would only spoil; the page that asked
 /// has its own. A service worker passing a navigation on says `empty` too, but keeps the mode `navigate`.
+/// A prefetched page (`<link rel=prefetch>`) also says `empty`, but it is a page to be shown later.
 /// Browsers leave these headers out over plain HTTP to another device: then this is false.
 fn fetched_by_script(headers: &HeaderMap) -> bool {
     let is = |name: &str, value: &str| headers.get(name).is_some_and(|v| v == value);
-    is("sec-fetch-dest", "empty") && !is("sec-fetch-mode", "navigate")
+    let prefetch = ["sec-purpose", "purpose"].iter().any(|name| headers.contains_key(*name));
+    is("sec-fetch-dest", "empty") && !is("sec-fetch-mode", "navigate") && !prefetch
 }
 
 fn html_response(state: &AppState, html: Vec<u8>, script: &str) -> Response {
@@ -691,6 +767,17 @@ async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>, headers
     }
     let changes = state.changes.subscribe();
     ws.on_upgrade(move |socket| client(socket, changes, state.version))
+}
+
+/// The socket a page sends its console output on (`--console`).
+async fn console_handler(ws: WebSocketUpgrade, State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
+    let Some(out) = state.console.filter(|_| origin.is_none_or(|o| origin_allowed(o, &state.allowed_hosts))) else {
+        return forbidden();
+    };
+    let agent = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let label = console::device_label(agent);
+    ws.max_message_size(console::MAX_MESSAGE).on_upgrade(move |socket| console::receive(socket, label, out))
 }
 
 /// Sends the version token, then each change followed by the new token.
@@ -922,6 +1009,7 @@ pub async fn serve(listener: TcpListener, cfg: Config) -> std::io::Result<()> {
         proxies: Arc::new(cfg.proxies),
         forwarder: proxy::Forwarder::new(),
         https: cfg.tls.is_some(),
+        console: cfg.console,
     };
     match cfg.tls {
         Some(tls) => axum::serve(tls::TlsListener::new(listener, tls)?, router(state)).await,
@@ -974,6 +1062,29 @@ mod tests {
         let out = inject_reload_script(latin1);
         assert!(out.starts_with(b"<html><body>caf\xe9<script>"), "the \\xe9 byte is untouched");
         assert!(out.ends_with(b"</script></body></html>"));
+    }
+
+    #[test]
+    fn the_agent_script_goes_first_and_after_the_doctype() {
+        let tag = "<s>";
+        let first = |html: &str| String::from_utf8(inject_first(html.as_bytes(), tag)).unwrap();
+        assert_eq!(first("<!DOCTYPE html><html><HEAD><title>t</title></HEAD>"), "<!DOCTYPE html><html><HEAD><s><title>t</title></HEAD>");
+        assert_eq!(first("<head lang=\"vi\">x"), "<head lang=\"vi\"><s>x");
+        // <header> is not <head>.
+        assert_eq!(first("<html><body><header>h</header></body></html>"), "<html><s><body><header>h</header></body></html>");
+        assert_eq!(first("  <!doctype html>\n<p>no html tag</p>"), "  <!doctype html><s>\n<p>no html tag</p>");
+        assert_eq!(first("<p>fragment</p>"), "<s><p>fragment</p>");
+        assert_eq!(first(""), "<s>");
+        assert_eq!(first("\u{feff}<!doctype html><p>x"), "\u{feff}<!doctype html><s><p>x");
+        assert_eq!(first("\u{feff}<p>x"), "\u{feff}<s><p>x");
+        assert_eq!(first("<!-- <head> --><!doctype html><!-- a --><html><!-- b --><head>x"), "<!-- <head> --><!doctype html><!-- a --><html><!-- b --><head><s>x");
+        assert_eq!(first("<html data-x=\"a>b\"><head>"), "<html data-x=\"a>b\"><head><s>");
+        // Text in a script is not a tag.
+        assert_eq!(first("<script>w('<head>')</script>"), "<s><script>w('<head>')</script>");
+        for cut in ["<", "<html", "<!--", "<!doctype", "<head a=\"", " \n"] {
+            assert_eq!(first(cut), format!("<s>{cut}"), "{cut}");
+        }
+        assert_eq!(inject_first(b"\xff\xfe<\0p\0", tag), b"\xff\xfe<\0p\0");
     }
 
     #[test]

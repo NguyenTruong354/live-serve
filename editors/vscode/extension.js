@@ -4,11 +4,16 @@
 // starts it, reads the address it prints, and opens the browser.
 
 const vscode = require('vscode');
-const { spawn } = require('node:child_process');
+const { spawn, execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
   findUrl,
+  findNetworkUrl,
+  onAllAddresses,
+  exposureNotes,
+  phoneHtml,
+  hasBrowserOptions,
   urlPort,
   serveArgs,
   folderProblem,
@@ -21,8 +26,10 @@ const {
 } = require('./lib');
 
 /**
- * The running server: { child, root, url, ready, stopping }. url is null until it listens; ready
- * resolves with the server once it listens, or null if it never does; stopping is set by stop().
+ * The running server: { child, picked, root, url, network, shared, console, ready, stopping }. url is null until it
+ * listens; ready resolves with the server once it listens, or null if it never does; stopping is set by
+ * stop(). shared says it listens on all addresses, and network is then the address for other devices,
+ * once printed. console says it prints the pages' console. picked is what pickRoot gave.
  */
 let server = null;
 /** The last error shown, for the extension's own tests. */
@@ -35,6 +42,24 @@ let opener = async (url) => {
   const external = await vscode.env.asExternalUri(vscode.Uri.parse(url));
   await vscode.env.openExternal(external);
 };
+/** Shows a URL in a tab beside the editor: VS Code's own browser, or its Simple Browser in older versions. */
+let previewer = async (url) => {
+  const external = await vscode.env.asExternalUri(vscode.Uri.parse(url));
+  const integrated = 'workbench.action.browser.open';
+  if (hasBrowserOptions(vscode.version) && (await vscode.commands.getCommands(true)).includes(integrated)) {
+    // A tab already on this server is used again.
+    const reuseUrlFilter = `${external.scheme}://${external.authority}/**`;
+    await vscode.commands.executeCommand(integrated, { url: external.toString(true), openToSide: true, reuseUrlFilter });
+    return;
+  }
+  await vscode.commands.executeCommand('simpleBrowser.api.open', external, {
+    viewColumn: vscode.ViewColumn.Beside,
+    preserveFocus: true,
+  });
+};
+/** The panel with the QR code, while it is open, and the server it leads to: they close together. */
+let phonePanel = null;
+let phoneServer = null;
 
 function activate(context) {
   extensionPath = context.extensionPath;
@@ -48,14 +73,18 @@ function activate(context) {
     vscode.commands.registerCommand('liveServe.stop', () => stop()),
     vscode.commands.registerCommand('liveServe.toggle', () => (server ? stop() : start())),
     vscode.commands.registerCommand('liveServe.open', (uri) => open(uri)),
+    vscode.commands.registerCommand('liveServe.preview', (uri) => open(uri, true)),
+    vscode.commands.registerCommand('liveServe.phone', (uri) => phoneOnce(uri)),
   );
   showStatus();
   status.show();
   // For the extension's own tests.
   return {
-    state: () => server && { url: server.url, root: server.root, pid: server.child.pid },
+    state: () => server && { url: server.url, root: server.root, pid: server.child.pid, network: server.network },
     statusText: () => status.text,
     setOpener: (fn) => (opener = fn),
+    setPreviewer: (fn) => (previewer = fn),
+    phoneHtml: () => phonePanel?.webview.html,
     takeError: () => {
       const error = lastError;
       lastError = null;
@@ -77,7 +106,8 @@ function showStatus() {
     status.tooltip = 'live-serve is starting';
   } else {
     status.text = `$(circle-slash) Port: ${urlPort(server.url)}`;
-    status.tooltip = `live-serve at ${server.url} (${server.root})\nClick to stop`;
+    const network = server.network ? `\nOn your network: ${server.network}` : '';
+    status.tooltip = `live-serve at ${server.url} (${server.root})${network}\nClick to stop`;
   }
   status.command = 'liveServe.toggle';
 }
@@ -107,6 +137,11 @@ async function pickRoot(uri) {
   return { root: path.resolve(folder.uri.fsPath, sub), scope: folder.uri, base: folder.uri.fsPath };
 }
 
+/** Whether the server is the one that comes with the extension, so of its version. */
+function ownBinary() {
+  return !vscode.workspace.getConfiguration('liveServe').get('binaryPath');
+}
+
 /** The binary to run: the `binaryPath` setting, else the bundled one, else `live-serve` on PATH. */
 function binary() {
   const custom = vscode.workspace.getConfiguration('liveServe').get('binaryPath');
@@ -133,11 +168,14 @@ function start(uri, browser) {
   return server ? server.ready : launchOnce(uri, browser);
 }
 
-/** Picks the folder and runs the server for it; see start(). */
-async function launch(uri, browser) {
+/**
+ * Picks the folder and runs the server for it; see start(). `again`, when set, is how phone() wants it: on
+ * all addresses whatever the settings say, and for a restart on the same port and folder ({ port, picked }).
+ */
+async function launch(uri, browser, again) {
   // The file as it was on the click: the active editor may change while the server starts.
   const active = vscode.window.activeTextEditor?.document.uri;
-  const picked = await pickRoot(uri);
+  const picked = again?.picked || (await pickRoot(uri));
   if (!picked) return null;
   const { root, scope, base } = picked;
   const problem = folderProblem(root);
@@ -148,16 +186,21 @@ async function launch(uri, browser) {
   const cfg = vscode.workspace.getConfiguration('liveServe', scope);
   if (browser === undefined) browser = cfg.get('openBrowser');
   const exe = binary();
-  const args = serveArgs(root, { port: cfg.get('port'), host: cfg.get('host'), extra: cfg.get('args') });
+  const host = cfg.get('host');
+  const args = serveArgs(root, { port: again?.port || cfg.get('port'), host, extra: cfg.get('args') });
+  if (again) args.push('--host', '0.0.0.0'); // the last --host counts
+  // A phone has no console to look at. A binary of the user's own may be too old to know --console.
+  if (cfg.get('console') || (again && ownBinary())) args.push('--console');
   output.appendLine(`> ${exe} ${args.join(' ')}`);
 
   // stdin stays an open pipe while the server runs: it exits once that closes (--exit-on-stdin-close),
   // also when the extension host dies without stopping it. It runs in the workspace folder.
   const child = spawn(exe, args, spawnOptions(base));
   child.stdin.on('error', () => {});
-  const mine = { child, root, url: null, ready: null, stopping: false };
+  const shared = onAllAddresses(args);
+  const mine = { child, picked, root, url: null, network: null, shared, console: args.includes('--console'), ready: null, stopping: false };
   const page = active?.scheme === 'file' ? active.fsPath : null;
-  mine.ready = watch(mine, browser && ((url) => startUrl(url, root, page, cfg.get('args'))));
+  mine.ready = watch(mine, browser && ((url) => startUrl(url, root, page, cfg.get('args'))), cfg.get('openIn') === 'editor');
   server = mine;
   showStatus();
   return mine.ready;
@@ -167,9 +210,9 @@ const launchOnce = singleFlight(launch);
 
 /**
  * Follows the server's output and exit; resolves with it once it listens, or null. `pageAt`, if any,
- * gives the page to open in the browser from the server's address.
+ * gives the page to open in the browser (inside VS Code when `inEditor`) from the server's address.
  */
-function watch(mine, pageAt) {
+function watch(mine, pageAt, inEditor) {
   const { child } = mine;
   return new Promise((resolve) => {
     let printed = '';
@@ -178,17 +221,21 @@ function watch(mine, pageAt) {
       if (!done) resolve(value);
       done = true;
     };
-    child.stdout.on('data', (data) => {
-      const text = data.toString();
+    // Decoded as one stream: a character may be cut between two pieces.
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (text) => {
       output.append(text);
-      if (mine.url || mine.stopping) return;
+      if (mine.network || mine.stopping || (mine.url && !mine.shared)) return;
       printed += text;
+      if (mine.shared) mine.network = findNetworkUrl(printed);
+      if (mine.network && mine.url && server === mine) showStatus();
+      if (mine.url) return;
       const url = findUrl(printed);
       if (!url) return;
       mine.url = url;
       if (server === mine) showStatus();
       settleOnce(mine);
-      if (pageAt) openUrl(pageAt(url));
+      if (pageAt) openUrl(pageAt(url), inEditor);
     });
     child.stderr.on('data', (data) => output.append(data.toString()));
     child.on('error', (error) => {
@@ -204,6 +251,7 @@ function watch(mine, pageAt) {
     });
     child.on('exit', (code, signal) => {
       output.appendLine(`live-serve stopped (${signal || `exit code ${code}`})`);
+      if (phoneServer === mine) phonePanel?.dispose(); // its code leads nowhere now
       if (server === mine) server = null;
       showStatus();
       if (!mine.url && !mine.stopping) {
@@ -231,10 +279,11 @@ function stop() {
 }
 
 /**
- * Opens `uri` (or the active file) in the browser, whatever openBrowser says, once the server listens;
+ * Opens `uri` (or the active file) in the browser, whatever openBrowser says, once the server listens: the
+ * one the openIn setting names, or inside VS Code when `inEditor`;
  * starts it first when needed. A server started here for a file outside its folder opens at its root.
  */
-async function open(uri) {
+async function open(uri, inEditor) {
   const file = uri || vscode.window.activeTextEditor?.document.uri;
   if (!file || file.scheme !== 'file') return;
   const running = server !== null;
@@ -245,7 +294,67 @@ async function open(uri) {
     vscode.window.showWarningMessage(`live-serve: ${path.basename(file.fsPath)} is outside the served folder (${ready.root}).`);
     return;
   }
-  await openUrl(url || ready.url);
+  const { scope } = ready.picked;
+  inEditor ??= vscode.workspace.getConfiguration('liveServe', scope).get('openIn') === 'editor';
+  await openUrl(url || ready.url, inEditor);
+}
+
+/**
+ * Shows a QR code that opens `uri` (or the page being edited, else the root) on a phone. The server must
+ * listen on all addresses for that, and print the page's console: one that does not is started again on the
+ * same port, until it is stopped; pages that are open connect again by themselves.
+ */
+async function phone(uri) {
+  const file = uri || vscode.window.activeTextEditor?.document.uri;
+  let ready = await (server ? server.ready : launchOnce(file, false, {}));
+  if (ready && (!ready.shared || (!ready.console && ownBinary()))) {
+    const again = { port: urlPort(ready.url), picked: ready.picked };
+    await stop();
+    ready = await launchOnce(file, false, again);
+  }
+  if (!ready) return;
+  // Printed right after the address, but perhaps in a later piece of output.
+  for (let tries = 0; !ready.network && !ready.stopping && tries < 40; tries++) await new Promise((r) => setTimeout(r, 25));
+  if (server !== ready) return; // stopped meanwhile
+  if (!ready.network) {
+    showError('live-serve: this computer has no network address. Connect it to the same Wi-Fi as the phone.');
+    return;
+  }
+  const { root, picked, network } = ready;
+  const extra = vscode.workspace.getConfiguration('liveServe', picked.scope).get('args');
+  const url = startUrl(network, root, file?.scheme === 'file' ? file.fsPath : null, extra);
+  const notes = [
+    'The phone must be on the same network as this computer. If the page does not load, allow live-serve through the firewall.',
+    `Until you stop live-serve, anyone on this network can open the files in ${root}.`,
+    ...exposureNotes(extra),
+  ];
+  if (ready.console) notes.splice(1, 0, "The page's console output and errors appear in Output → live-serve.");
+  if (url.startsWith('https:')) notes.push('A self-signed certificate makes the phone warn once; choose to continue.');
+  if (vscode.env.remoteName) notes.push('The server runs in the remote window (WSL, SSH or a container), so the phone must reach that machine.');
+  const html = phoneHtml(url, await qrSvg(url), notes);
+  if (server !== ready) return;
+  if (!phonePanel) {
+    phonePanel = vscode.window.createWebviewPanel('liveServe.phone', 'live-serve: phone', vscode.ViewColumn.Beside, {});
+    phonePanel.onDidDispose(() => (phonePanel = phoneServer = null));
+  } else {
+    phonePanel.reveal();
+  }
+  phoneServer = ready;
+  phonePanel.webview.html = html;
+  if (ready.console) output.show(true);
+}
+
+/** Two clicks at once must not restart the server twice. */
+const phoneOnce = singleFlight(phone);
+
+/** `url` as a QR code, drawn by the server's binary; null from one too old to know how. */
+function qrSvg(url) {
+  return new Promise((resolve) => {
+    execFile(binary(), ['--qr-svg', url], { windowsHide: true, timeout: 5000 }, (error, stdout) => {
+      if (error) output.appendLine(`live-serve: no QR code: ${error.message}`);
+      resolve(!error && stdout.startsWith('<svg') ? stdout : null);
+    });
+  });
 }
 
 /** Shows an error message, and keeps it for the extension's own tests. */
@@ -254,7 +363,18 @@ function showError(message, ...items) {
   return vscode.window.showErrorMessage(message, ...items);
 }
 
-async function openUrl(url) {
+/**
+ * Opens `url` in the default browser, or in a tab of VS Code when `inEditor`; an editor without such a tab
+ * (some made from VS Code) gets the default browser too.
+ */
+async function openUrl(url, inEditor) {
+  if (inEditor) {
+    try {
+      return await previewer(url);
+    } catch (error) {
+      output.appendLine(`live-serve: no preview in the editor, so in the browser: ${error.message}`);
+    }
+  }
   try {
     await opener(url);
   } catch (error) {

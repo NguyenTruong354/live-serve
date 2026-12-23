@@ -13,6 +13,31 @@ function findUrl(text) {
   return match ? match[1] : null;
 }
 
+/**
+ * The address other devices open ("live-serve: on your network: http://192.168.1.20:5500/"), or null: the
+ * server prints it right after its own when it listens on all addresses and the machine has a network.
+ */
+function findNetworkUrl(text) {
+  const match = /^live-serve: on your network: (https?:\/\/\S+)\r?\n/m.exec(text);
+  return match ? match[1] : null;
+}
+
+/**
+ * Whether a server started with the arguments `args` listens on every address of the machine, so that
+ * other devices reach it. The last --host counts, wherever it comes from (liveServe.host or args).
+ */
+function onAllAddresses(args) {
+  return ['0.0.0.0', '::', '[::]'].includes(args[args.lastIndexOf('--host') + 1]);
+}
+
+/** What else other devices reach with the options `extra`: a sentence each, for the phone panel. */
+function exposureNotes(extra) {
+  const notes = [];
+  if (extra.includes('--dotfiles')) notes.push('That includes hidden files such as .env, because of --dotfiles.');
+  if (extra.includes('--proxy')) notes.push('They reach the servers named in --proxy through it too.');
+  return notes;
+}
+
 /** The port `url` is served on, also when the URL leaves out the scheme's default (80, 443). */
 function urlPort(url) {
   const { port, protocol } = new URL(url);
@@ -76,6 +101,32 @@ async function chooseFolder(own, folders, pick) {
   return folder ? { folder } : null;
 }
 
+/**
+ * Whether this version of VS Code has a browser of its own that takes `openToSide` and `reuseUrlFilter`.
+ * Before it, simpleBrowser.api.open does the same job; from it on, that one ignores the column.
+ */
+function hasBrowserOptions(version) {
+  const [major, minor] = version.split('.').map(Number);
+  return major > 1 || (major === 1 && minor >= 121);
+}
+
+const escapeHtml = (text) => text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/**
+ * The panel that shows a phone the way to `url`: its QR code (`svg`; without one, only the address), and
+ * `notes`, one paragraph each. No scripts, and nothing loaded from anywhere.
+ */
+function phoneHtml(url, svg, notes) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<style>body{max-width:420px;margin:24px auto;padding:0 16px;text-align:center;font-size:14px;line-height:1.5}
+svg{width:min(260px,100%);border-radius:8px}code{font-size:15px;user-select:all;overflow-wrap:anywhere}
+.notes{text-align:left;color:var(--vscode-descriptionForeground)}</style></head><body>
+<h2>Open on your phone</h2>${svg || ''}
+<p>${svg ? 'Scan the code with the camera, or type' : 'Type'} this address:</p><p><code>${escapeHtml(url)}</code></p>
+<div class="notes">${notes.map((note) => `<p>${escapeHtml(note)}</p>`).join('')}</div></body></html>`;
+}
+
 /** Wraps the async `fn` so that a call made while one is still running gets that call's promise. */
 function singleFlight(fn) {
   let pending = null;
@@ -98,6 +149,11 @@ function spawnOptions(base) {
 
 module.exports = {
   findUrl,
+  findNetworkUrl,
+  onAllAddresses,
+  exposureNotes,
+  phoneHtml,
+  hasBrowserOptions,
   urlPort,
   serveArgs,
   folderProblem,

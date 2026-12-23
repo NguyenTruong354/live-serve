@@ -1,7 +1,7 @@
 {
   "name": "live-serve-rs",
   "displayName": "live-serve-rs: Live Server with Live Reload, no Node",
-  "description": "Click Go Live to open your HTML page in the browser with live reload. CSS swaps in place. SPA, HTTPS, API proxy, WSL and phones over Wi-Fi. A 3 MB native live server, no Node.js.",
+  "description": "Live server with live reload: Go Live opens the page you edit, in the browser or inside VS Code. Scan a QR code to open it on your phone and read its console in VS Code, no cable. A 3 MB native server, no Node.js.",
   "version": "0.4.3",
   "publisher": "nguyentruong354",
   "license": "MIT",
@@ -79,6 +79,16 @@
         "category": "live-serve"
       },
       {
+        "command": "liveServe.preview",
+        "title": "Preview in VS Code with live-serve",
+        "category": "live-serve"
+      },
+      {
+        "command": "liveServe.phone",
+        "title": "Open on Phone with live-serve (QR Code)",
+        "category": "live-serve"
+      },
+      {
         "command": "liveServe.toggle",
         "title": "Start or Stop",
         "category": "live-serve"
@@ -90,6 +100,16 @@
           "command": "liveServe.open",
           "when": "resourceExtname =~ /^\\.html?$/i",
           "group": "navigation@50"
+        },
+        {
+          "command": "liveServe.preview",
+          "when": "resourceExtname =~ /^\\.html?$/i",
+          "group": "navigation@51"
+        },
+        {
+          "command": "liveServe.phone",
+          "when": "resourceExtname =~ /^\\.html?$/i",
+          "group": "navigation@52"
         }
       ],
       "editor/context": [
@@ -97,11 +117,29 @@
           "command": "liveServe.open",
           "when": "resourceLangId == html",
           "group": "navigation@50"
+        },
+        {
+          "command": "liveServe.preview",
+          "when": "resourceLangId == html",
+          "group": "navigation@51"
+        },
+        {
+          "command": "liveServe.phone",
+          "when": "resourceLangId == html",
+          "group": "navigation@52"
         }
       ],
       "editor/title/context": [
         {
           "command": "liveServe.open",
+          "when": "resourceLangId == html"
+        },
+        {
+          "command": "liveServe.preview",
+          "when": "resourceLangId == html"
+        },
+        {
+          "command": "liveServe.phone",
           "when": "resourceLangId == html"
         }
       ],
@@ -140,6 +178,26 @@
           "default": true,
           "scope": "resource",
           "markdownDescription": "Open the default browser after **Go Live**."
+        },
+        "liveServe.openIn": {
+          "type": "string",
+          "enum": [
+            "browser",
+            "editor"
+          ],
+          "enumDescriptions": [
+            "The default browser.",
+            "A tab beside the editor, inside VS Code."
+          ],
+          "default": "browser",
+          "scope": "resource",
+          "markdownDescription": "Where **Go Live** and **Open with live-serve** open the page."
+        },
+        "liveServe.console": {
+          "type": "boolean",
+          "default": false,
+          "scope": "resource",
+          "markdownDescription": "Show the console output and errors of the pages in **Output → live-serve**. **Open on Phone** always does."
         },
         "liveServe.args": {
           "type": "array",

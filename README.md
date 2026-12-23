@@ -52,12 +52,13 @@ Common cases:
 | You want to | Run |
 |---|---|
 | serve a built single-page app | `live-serve ./dist --spa` |
-| open it on your phone over Wi-Fi | `live-serve --host 0.0.0.0`, then the `on your network` address it prints |
+| open it on your phone over Wi-Fi | `live-serve --host 0.0.0.0`, then scan the QR code it prints (or type the `on your network` address) |
 | use a custom name (hosts file, tunnel) | `live-serve --allow-host myapp.test` |
 | let pages on other origins `fetch` from it | `live-serve --cors` |
 | stop reloads from a busy build folder | `live-serve --ignore dist,coverage` |
 | reload from WSL, Docker or a network drive | `live-serve --poll` |
 | open a page other than the root | `live-serve --open=docs/` |
+| read the console of the page on your phone | `live-serve --console --host 0.0.0.0`; see [Console](#console) |
 | call your API server without CORS | `live-serve --proxy /api=http://localhost:3000`; see [Proxy](#proxy) |
 | serve over HTTPS (camera, service workers on a phone) | `live-serve --https`, or `--cert` and `--key` from mkcert; see [HTTPS](#https) |
 
@@ -158,12 +159,14 @@ live-serve init <vscode|zed> [DIR] [--port N]
 | `--dotfiles` | off | serve files and folders whose names start with `.` (`.well-known` is always served) |
 | `--no-reload` | off | plain static server: no injected script, no file watching |
 | `--poll` | off | scan for changes every 300 ms (skipping ignored folders) instead of using file system events; for WSL, Docker volumes and network drives, where events do not arrive. Reloads take about half a second instead of about 130 ms |
+| `--console` | off | print the console output and errors of the pages it serves, phones included. See [Console](#console) |
 | `--open` | off | open the default browser once the server is up |
 | `--open=PAGE` | | the same, at a page (`--open=docs/`, `--open=about.html`) |
 | `--https` | off | serve over HTTPS with a self-signed certificate, made and kept for you; the browser warns once |
 | `--proxy PATH=URL` | | send requests under `PATH` to another local server, `PATH` replaced by `URL`'s path; repeat for more. See [Proxy](#proxy) |
 | `--cert FILE` `--key FILE` | | serve over HTTPS with this certificate and its unencrypted private key (PEM), e.g. from mkcert |
 | `--exit-on-stdin-close` | off | stop when standard input closes; for editors and tools that start live-serve, so it never outlives them (the VS Code extension uses it) |
+| `--qr-svg URL` | | print a QR code of `URL` as an SVG image and exit; for editors (the VS Code extension uses it) |
 | `-V, --version` | | |
 | `-h, --help` | | |
 
@@ -194,6 +197,24 @@ Then `fetch("/api/users")` goes to `http://localhost:3000/users`. As in VS Code'
 - If the backend is not running, the page gets `502` with what went wrong. The backend must be `http://`; WebSockets are not passed on yet (other upgrade offers, such as `curl --http2`, go on as plain HTTP/1.1).
 - With `--host 0.0.0.0` (or any address other devices reach), they reach the backend through live-serve too, even when the backend itself listens on this machine only. live-serve says so at start; leave `--proxy` out, or keep the default host, when the backend must stay private.
 - In Git Bash on Windows, write the path without its leading slash (`--proxy api=http://localhost:3000`): Git Bash rewrites arguments that start with `/` into Windows paths.
+
+## Console
+
+With `--console`, pages send their console output, uncaught errors, unhandled rejections and files that failed to load, and live-serve prints them. That is most useful for a phone, which shows no console:
+
+```
+live-serve --console --host 0.0.0.0
+```
+
+```
+[iPhone · Safari 18.4] opened /about.html
+[iPhone · Safari 18.4] error: Uncaught TypeError: menu is null (http://192.168.1.20:5500/app.js:12:3)
+```
+
+- The phone needs nothing installed: it opens the page over Wi-Fi.
+- What is printed is text from the page: anyone who can open the page can send some. Control characters are dropped, and beyond 100 messages a second a page's messages are skipped.
+- In the browser's own developer tools, messages then point at `console.js` instead of the line that logged them. Without `--console` nothing is added to pages.
+- Pages whose Content-Security-Policy blocks scripts or WebSockets from their own address send nothing.
 
 ## HTTPS
 

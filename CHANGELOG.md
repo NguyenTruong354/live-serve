@@ -4,7 +4,10 @@
 
 - `/about` serves `about.html`, as GitHub Pages and other static hosts do. A file or a folder's `index.html` of that name comes first; the page comes before a folder listing and before the `--spa` fallback.
 - HTML that a page's script asks for (`fetch`, `XMLHttpRequest`) comes without the reload script, so fragments and templates arrive as they are on disk. Browsers say who asks only on localhost and over HTTPS; from a phone over plain HTTP nothing changes.
-- VS Code extension: **Go Live** opens the page being edited; see [its changelog](editors/vscode/CHANGELOG.md).
+- `--host 0.0.0.0` prints a QR code of the network address under it, so a phone opens the page with its camera. Only in a terminal: editors and tools reading the output do not get it.
+- `--console` prints the console output and errors of the pages it serves, each with its device and browser (`[iPhone · Safari 18.4] error: …`), so a phone's console can be read in the terminal.
+- `--qr-svg URL` prints a QR code as an SVG image and exits, for editors.
+- VS Code extension: **Go Live** opens the page being edited, a preview inside VS Code, and a QR code for phones with their console in the Output panel; see [its changelog](editors/vscode/CHANGELOG.md).
 
 ## 0.4.3 (2026-10-20)
 
