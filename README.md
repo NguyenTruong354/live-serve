@@ -1,7 +1,9 @@
 # live-serve
 
 [![CI](https://github.com/NguyenTruong354/live-serve/actions/workflows/ci.yml/badge.svg)](https://github.com/NguyenTruong354/live-serve/actions/workflows/ci.yml)
+[![VS Code installs](https://vsmarketplacebadges.dev/installs-short/nguyentruong354.live-serve-rs.svg?label=VS%20Code%20installs)](https://marketplace.visualstudio.com/items?itemName=nguyentruong354.live-serve-rs)
 [![crates.io](https://img.shields.io/crates/v/live-serve.svg)](https://crates.io/crates/live-serve)
+[![winget](https://img.shields.io/winget/v/NguyenTruong354.LiveServe)](https://github.com/microsoft/winget-pkgs/tree/master/manifests/n/NguyenTruong354/LiveServe)
 
 A tiny static dev server that reloads the page when files change. Think VS Code's Live Server, as a single binary of about 3 MB with no Node.js. Run it from the command line, from VS Code or from Zed, for any project on Windows, macOS and Linux.
 
